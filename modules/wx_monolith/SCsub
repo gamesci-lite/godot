@@ -24,3 +24,13 @@ env.Append(LINKFLAGS=[
     RUST_STATIC,
     "-Wl,--no-whole-archive",
 ])
+
+# native_bridge: Rust 侧 extern "C" `wxjs_post` 需要声明成 wasm import,
+# 否则 wasm-ld 直接报 `undefined symbol: wxjs_post` (feature=wx-monolith 必现)。
+# 运行时实现由 channel adapter 挂 globalThis.__WXJS_POST 提供, 引擎侧只认这条总线。
+# `wxjs_event_kick` 仅 JS exports 调用, LLVM 会 GC 掉 → 显式导出。
+JS_LIB = os.path.join(Dir("#modules/wx_monolith").abspath, "wxjs_library.js")
+env.Append(LINKFLAGS=[
+    "--js-library=" + JS_LIB,
+    "--export=wxjs_event_kick",
+])
