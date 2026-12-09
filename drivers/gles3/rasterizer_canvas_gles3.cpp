@@ -143,7 +143,7 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 	// on iOS WeChat WKWebView. Rotate bounded UBO slots by frame age without sync objects.
 	uint64_t cur_frame = RSG::rasterizer->get_frame_number();
 	uint64_t last_used = state.canvas_instance_data_buffers[state.current_data_buffer_index].last_frame_used;
-	if (last_used != 0 && cur_frame <= last_used + 2 && state.canvas_instance_data_buffers.size() < 4) {
+	if (last_used != 0 && cur_frame <= last_used + 2 && state.canvas_instance_data_buffers.size() < 12) {
 		_allocate_instance_data_buffer();
 	}
 	state.canvas_instance_data_buffers[state.current_data_buffer_index].last_frame_used = cur_frame;
@@ -382,7 +382,13 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 		state_buffer.tex_to_sdf = 1.0 / ((canvas_scale.x + canvas_scale.y) * 0.5);
 
 		glBindBufferBase(GL_UNIFORM_BUFFER, BASE_UNIFORM_LOCATION, state.canvas_instance_data_buffers[state.current_data_buffer_index].state_ubo);
+#ifdef WEB_ENABLED
+		// WebGL2 / iOS ANGLE-Metal: state_ubo is already pre-allocated to sizeof(StateBuffer) per ring slot;
+		// updating in-place via glBufferSubData avoids 240/sec MTLBuffer orphan allocations on multi-layer 2D UI.
+		glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(StateBuffer), &state_buffer);
+#else
 		glBufferData(GL_UNIFORM_BUFFER, sizeof(StateBuffer), &state_buffer, GL_STREAM_DRAW);
+#endif
 
 		GLuint global_buffer = material_storage->global_shader_parameters_get_uniform_buffer();
 
@@ -2796,6 +2802,11 @@ RasterizerCanvasGLES3::RasterizerCanvasGLES3() {
 
 	// Reserve 3 Uniform Buffers for instance data Frame N, N+1 and N+2
 	data.max_instances_per_buffer = uint32_t(GLOBAL_GET("rendering/gl_compatibility/item_buffer_size"));
+#ifdef WEB_ENABLED
+	// WebGL2 / iOS WeChat: cap per-slot canvas instance VBO to 2048 instances (256 KiB vs 2 MiB default)
+	// so 12 ring slots span 3 full multi-layer frames in 3 MiB total instead of colliding in 4x2 MiB slots.
+	data.max_instances_per_buffer = MIN(data.max_instances_per_buffer, 2048u);
+#endif
 	data.max_instance_buffer_size = data.max_instances_per_buffer * sizeof(InstanceData); // 16,384 instances * 128 bytes = 2,097,152 bytes = 2,048 kb
 	state.canvas_instance_data_buffers.resize(3);
 	state.canvas_instance_batches.reserve(200);

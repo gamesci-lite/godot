@@ -49,7 +49,11 @@ Utilities::Utilities() {
 	frame = 0;
 	for (int i = 0; i < FRAME_COUNT; i++) {
 		frames[i].index = 0;
+#ifndef WEB_ENABLED
 		glGenQueries(max_timestamp_query_elements, frames[i].queries);
+#else
+		memset(frames[i].queries, 0, sizeof(GLuint) * max_timestamp_query_elements);
+#endif
 
 		frames[i].timestamp_names.resize(max_timestamp_query_elements);
 		frames[i].timestamp_cpu_values.resize(max_timestamp_query_elements);
@@ -64,9 +68,11 @@ Utilities::Utilities() {
 
 Utilities::~Utilities() {
 	singleton = nullptr;
+#ifndef WEB_ENABLED
 	for (int i = 0; i < FRAME_COUNT; i++) {
 		glDeleteQueries(max_timestamp_query_elements, frames[i].queries);
 	}
+#endif
 
 	if (texture_mem_cache) {
 		uint32_t leaked_data_size = 0;
