@@ -114,16 +114,14 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 	// Clear out any state that may have been left from the 3D pass.
 	reset_canvas();
 
+#ifndef WEB_ENABLED
 	if (state.canvas_instance_data_buffers[state.current_data_buffer_index].fence != GLsync()) {
-		GLint syncStatus;
+		GLint syncStatus = GL_SIGNALED;
 		glGetSynciv(state.canvas_instance_data_buffers[state.current_data_buffer_index].fence, GL_SYNC_STATUS, 1, nullptr, &syncStatus);
 		if (syncStatus == GL_UNSIGNALED) {
 			// If older than 2 frames, wait for sync OpenGL can have up to 3 frames in flight, any more and we need to sync anyway.
 			if (state.canvas_instance_data_buffers[state.current_data_buffer_index].last_frame_used < RSG::rasterizer->get_frame_number() - 2) {
-#ifndef WEB_ENABLED
-				// On web, we do nothing as the glSubBufferData will force a sync anyway and WebGL does not like waiting.
 				glClientWaitSync(state.canvas_instance_data_buffers[state.current_data_buffer_index].fence, 0, 100000000); // wait for up to 100ms
-#endif
 				state.canvas_instance_data_buffers[state.current_data_buffer_index].last_frame_used = RSG::rasterizer->get_frame_number();
 				glDeleteSync(state.canvas_instance_data_buffers[state.current_data_buffer_index].fence);
 				state.canvas_instance_data_buffers[state.current_data_buffer_index].fence = GLsync();
@@ -139,6 +137,17 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 			state.canvas_instance_data_buffers[state.current_data_buffer_index].fence = GLsync();
 		}
 	}
+#else
+	// WebGL2 / Emscripten: glClientWaitSync is never used on web, while per-pass glFenceSync
+	// monotonically grows Emscripten GL.syncs / GL.counter and creates ANGLE-Metal WebGLSync churn
+	// on iOS WeChat WKWebView. Rotate bounded UBO slots by frame age without sync objects.
+	uint64_t cur_frame = RSG::rasterizer->get_frame_number();
+	uint64_t last_used = state.canvas_instance_data_buffers[state.current_data_buffer_index].last_frame_used;
+	if (last_used != 0 && cur_frame <= last_used + 2 && state.canvas_instance_data_buffers.size() < 4) {
+		_allocate_instance_data_buffer();
+	}
+	state.canvas_instance_data_buffers[state.current_data_buffer_index].last_frame_used = cur_frame;
+#endif
 
 	//setup directional lights if exist
 
@@ -564,7 +573,9 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 		RenderingServerDefault::redraw_request();
 	}
 
+#ifndef WEB_ENABLED
 	state.canvas_instance_data_buffers[state.current_data_buffer_index].fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+#endif
 
 	// Clear out state used in 2D pass
 	reset_canvas();
@@ -2806,7 +2817,9 @@ RasterizerCanvasGLES3::RasterizerCanvasGLES3() {
 		db.light_ubo = new_buffers[1];
 		db.state_ubo = new_buffers[2];
 		db.last_frame_used = 0;
+#ifndef WEB_ENABLED
 		db.fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+#endif
 		state.canvas_instance_data_buffers[i] = db;
 	}
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
